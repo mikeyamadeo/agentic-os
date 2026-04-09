@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "mikeyamadeo",
+  "description": "Agentic OS — forkable starter kit for private Claude Code skill distribution",
+  "owner": {
+    "name": "mikeyamadeo"
+  },
+  "plugins": [
+    {
+      "name": "aos",
+      "description": "Forkable starter kit for private skill distribution and workspace bootstrapping",
+      "source": "./"
+    }
+  ]
+}

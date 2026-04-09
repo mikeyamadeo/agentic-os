@@ -1,0 +1,31 @@
+default_dirs:
+  skills:
+    - default: .claude/skills/
+    - global: ~/.claude/skills/
+  agents:
+    - default: .claude/agents/
+    - global: ~/.claude/agents/
+  prompts:
+    - default: .claude/commands/
+    - global: ~/.claude/commands/
+  hooks:
+    - default: .claude/hooks/
+
+library:
+  skills: []
+  agents: []
+  prompts: []
+  hooks: []
+  plugins:
+    - name: plugin-dev
+      description: Plugin development tools for Claude Code
+      source: plugin-dev@claude-plugins-official
+    - name: superpowers
+      description: Obra superpowers plugin
+      source: superpowers@obra
+      marketplace: obra/superpowers
+  mcp_servers: []
+
+collections: {}
+
+teams: {}

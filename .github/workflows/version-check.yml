@@ -1,0 +1,68 @@
+name: Version bump check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for version bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=${{ github.event.pull_request.base.sha }}
+          head=${{ github.event.pull_request.head.sha }}
+
+          # Check if any tracked files changed
+          plugin_changes=$(git diff --name-only "$base" "$head" -- \
+            skills/ hooks/ commands/ .claude-plugin/ | head -20)
+
+          if [ -z "$plugin_changes" ]; then
+            echo "No tracked files changed — skipping version check."
+            exit 0
+          fi
+
+          # Check if plugin.json version was bumped
+          version_changed=$(git diff "$base" "$head" -- .claude-plugin/plugin.json \
+            | grep -c '^\s*[+-].*"version"' || true)
+
+          if [ "$version_changed" -ge 2 ]; then
+            echo "Version bumped — all good."
+            exit 0
+          fi
+
+          # Warn via PR comment
+          echo "::warning::Tracked files changed without a version bump in .claude-plugin/plugin.json"
+
+          # Only comment if we haven't already
+          existing=$(gh pr view "${{ github.event.pull_request.number }}" \
+            --json comments --jq '.comments[] | select(.body | contains("version bump")) | .id' \
+            | head -1)
+
+          if [ -n "$existing" ]; then
+            echo "Warning comment already posted — skipping."
+            exit 0
+          fi
+
+          cat <<'MSG' > /tmp/comment.md
+          ⚠️ **Version bump reminder**
+
+          This PR changes tracked files but `.claude-plugin/plugin.json` version is unchanged. Version bump missing — update the version field in plugin.json.
+
+          Changed files:
+          MSG
+
+          echo '```' >> /tmp/comment.md
+          echo "$plugin_changes" >> /tmp/comment.md
+          echo '```' >> /tmp/comment.md
+
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file /tmp/comment.md

@@ -1,0 +1,42 @@
+set dotenv-load := true
+set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+
+# Start a Claude session
+cld:
+  claude
+
+# Start a Claude session (skip permissions)
+cldd:
+  claude --dangerously-skip-permissions
+
+# List available commands
+default:
+    @just --list
+
+# Pull a skill or collection from the library
+use name:
+    claude --dangerously-skip-permissions --model opus "/aos-library use {{name}}"
+
+# List all entries in the catalog with install status
+list:
+    claude --dangerously-skip-permissions --model opus "/aos-library list"
+
+# Sync all installed items (re-pull from source)
+sync:
+    claude --dangerously-skip-permissions --model opus "/aos-library sync"
+
+# Search the catalog by keyword
+search keyword:
+    claude --dangerously-skip-permissions --model opus "/aos-library search {{keyword}}"
+
+# Push local changes back to the source
+push name:
+    claude --dangerously-skip-permissions --model opus "/aos-library push {{name}}"
+
+# Work on the aos plugin (primes context, sets CWD to repos/aos)
+aos:
+    cd repos/aos && claude --dangerously-skip-permissions "/prime"
+
+# Run E2E tests against local plugin
+test:
+    cd repos/aos && ./tests/run-all.sh --verbose

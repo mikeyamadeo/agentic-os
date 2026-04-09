@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Pre-commit hook: require plugin.json version bump when tracked files change.
+# Install: git config core.hooksPath hooks
+
+set -euo pipefail
+
+plugin_changes=$(git diff --cached --name-only -- \
+  skills/ hooks/ commands/ .claude-plugin/ templates/ tests/ \
+  | grep -v '^hooks/pre-commit$' || true)
+
+if [ -z "$plugin_changes" ]; then
+  exit 0
+fi
+
+version_changed=$(git diff --cached -- .claude-plugin/plugin.json \
+  | grep -c '^\s*[+-].*"version"' || true)
+
+if [ "$version_changed" -ge 2 ]; then
+  exit 0
+fi
+
+echo ""
+echo "ERROR: Tracked files changed without a version bump."
+echo ""
+echo "Changed files:"
+echo "$plugin_changes" | sed 's/^/  /'
+echo ""
+echo "Bump the version in .claude-plugin/plugin.json before committing."
+echo ""
+exit 1

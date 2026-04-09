@@ -1,0 +1,5 @@
+{
+  "name": "aos",
+  "description": "Agentic OS — a forkable starter kit for private Claude Code skill distribution and workspace bootstrapping. Fork this repo to build your own private skill catalog and agentic workspace.",
+  "version": "0.1.0"
+}

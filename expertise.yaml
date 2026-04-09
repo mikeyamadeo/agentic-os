@@ -1,0 +1,306 @@
+# Agentic OS (aos) Mental Model
+# Mental model for the aos Claude Code skill set — private skill distribution and workspace bootstrapping
+# Owner: aos repo (canonical source — previously in brain/resources/agent-expertise/aos/)
+# Line budget: 300
+# Last validated: 2026-04-01
+# Depends on: none
+# Source of truth: repos/aos/
+# Checkable: architecture, catalog, teams, testing, workspace_output
+# Subjective: overview, constraints, decision_rules, gotchas
+
+# =============================================================================
+# OVERVIEW
+# =============================================================================
+
+overview:
+  purpose: "aos is a Claude Code skill set that solves two problems: distributing agentic components (skills, agents, prompts, hooks, plugins, MCP servers) from private sources, and bootstrapping development environments with repos and templates."
+  philosophy: "Pure agent — no scripts, no build tools. All logic lives in markdown cookbooks that teach Claude how to execute. Reference-based catalog (pointers to sources, not copies). Private-first — built for competitive-edge agentics, not a public marketplace."
+  usage: "Install script → just install for guided setup (zero permission prompts). After setup: /aos-library use to install components, justfile shortcuts for common operations."
+  key_insight: "aos is a meta-skill. It doesn't contain skills/agents/hooks itself — it contains skills that manage the distribution and installation of other components from external sources."
+
+# =============================================================================
+# ARCHITECTURE — TWO SKILLS, ONE SKILL SET
+# =============================================================================
+
+architecture:
+  separation: "Two skills: aos (workspace infrastructure — repos, directories, templates) and aos-library (installable components — skills, agents, prompts, hooks, plugins, MCP servers + composition via collections/teams)."
+
+  aos_library_skill:
+    purpose: "Manage a catalog of agentic components — 6 types: skills, agents, prompts, hooks, plugins, MCP servers"
+    config_file: "skills/aos-library/library.yaml"
+    commands:
+      use: "Install an item, collection, or team. Resolves typed dependencies recursively. Handles all 6 types with type-specific install logic."
+      add: "Register new entry in catalog. Uses temp-clone pattern to push changes to aos repo."
+      push: "Push local improvements back to source repo. Plugins and MCP servers cannot be pushed."
+      remove: "Remove from catalog and optionally undo local install. Cleans collection/team references."
+      list: "Show full catalog grouped by type with install status."
+      sync: "Re-pull all installed source-based items. Plugins and MCP servers are skipped."
+      search: "Find entries by keyword in name or description."
+
+  aos_skill:
+    purpose: "Unified entry point — orchestrates onboarding, owns workspace infrastructure (repos, dirs, templates), delegates to /aos-library use for components"
+    config_file: "skills/aos/workspace.yaml"
+    commands:
+      aos: "Guided setup wizard — select team/collections, run workspace bootstrap, install components"
+      setup: "Explicit wizard entry point with optional team argument"
+      workspace: "Infrastructure bootstrap — clone repos, create dirs, copy templates. No component install."
+      preview: "Read-only preview of what workspace setup would create"
+      archive: "Archive a component to archive/ with manifest tracking"
+    key_pattern: "Workspace logic is internal (cookbook/workspace.md). Component delegation goes to /aos-library use <team>."
+
+  aos_issue_skill:
+    purpose: "File GitHub issues to mikeyamadeo/agentic-os when library components fail — proactive detection or explicit /aos-issue invocation"
+    prerequisites: "bin:gh (blocking), gh auth required"
+    commands:
+      aos-issue: "Gather context, version check, freshness check, dedup search, file to mikeyamadeo/agentic-os with aos-issue label"
+    key_pattern: "Two trigger modes: proactive (high bar — errors, user corrections, broken-reports only) and explicit (/aos-issue). Pre-fills from conversation context, confirms with user before filing."
+    filing_flow: "Version check → component freshness → pre-fill from context → confirm with user → dedup search → file → report URL"
+    issue_destination: "All issues go to mikeyamadeo/agentic-os regardless of which repo the component lives in. Cross-repo references via source URL in the issue body."
+
+# =============================================================================
+# CONSTRAINTS
+# =============================================================================
+
+constraints:
+  - "Three prerequisites required — claude, git, just. install.sh checks all at once with copy-pasteable install hints. gh is implicit (used to fetch the script)."
+  - "Private repos require auth — GitHub SSH keys or personal access token must be configured before /aos-library use"
+  - "Hooks are project-local only — no global hook installation. Hooks always go to .claude/hooks/ (no ~/.claude/hooks/)"
+  - "Version bump required — any change to files under skills/, hooks/, commands/, .claude-plugin/, templates/, or tests/ must bump .claude-plugin/plugin.json version. Pre-commit hook enforces this."
+  - "Catalog mutations require push access — add/remove use temp-clone pattern against the aos repo. Read-only contributors cannot modify the catalog."
+  - "Session restart required after aos skill updates — skill files are loaded at session start, mid-session updates have no effect"
+  - "E2E tests required before committing changes — run ./tests/run-all.sh --verbose (or just test from workspace). All assertions must pass."
+
+# =============================================================================
+# DECISION RULES
+# =============================================================================
+
+decision_rules:
+  - rule: "Name resolution: entry → collection → team"
+    when: "/aos-library use <name> is called"
+    action: "Check catalog entries across all 6 type lists first. If no match, check collections. If no match, check teams. Entry names shadow collection names, which shadow team names."
+
+  - rule: "aos owns infrastructure, aos-library owns components"
+    when: "Deciding where to add new config (plugin, MCP server, skill, etc.)"
+    action: "All installable components go in library.yaml. Only repos, dirs, and templates go in workspace.yaml."
+
+  - rule: "HTTPS first, SSH fallback for git clones"
+    when: "Cloning a private repo"
+    action: "Try HTTPS clone first. If it fails (no token), retry with SSH URL (git@github.com:org/repo.git)."
+
+  - rule: "Batch-clone by org/repo/branch for collections"
+    when: "Installing a collection with multiple source-based items from the same repo"
+    action: "Group source-based items by org/repo/branch. Clone each unique repo once. Config-based items (plugins, MCP servers) are installed separately — they have no source repo."
+
+  - rule: "Skip in-collection dependencies during batch install"
+    when: "Item A depends on Item B and both are in the same collection being installed"
+    action: "Skip the dependency — it will be installed when the batch loop reaches it. Prevents double-install."
+
+  - rule: "Run E2E tests before committing changes to plugin files"
+    when: "Any file under skills/, templates/, .claude-plugin/, or tests/ is modified"
+    action: "Run ./tests/run-all.sh --verbose. All tests must pass. Do not commit if assertions fail."
+
+# =============================================================================
+# CATALOG MODEL (library.yaml)
+# =============================================================================
+
+catalog:
+  structure: "Top-level keys: default_dirs, library, collections, teams. Six entry types nested under library: skills, agents, prompts, hooks, plugins, mcp_servers."
+  entry_types:
+    source_based: "skills, agents, prompts, hooks — have GitHub source URLs, installed via clone + copy"
+    config_based: "plugins (installed via claude CLI), mcp_servers (configured in .mcp.json) — no source URL, cannot be pushed or synced"
+  entry_fields:
+    all_types: [name, description]
+    source_based: "source (GitHub URL), optional requires"
+    plugins: "source (name@marketplace), optional marketplace (GitHub repo for registration)"
+    mcp_servers: "type (http/stdio), url (http) or command/args/env (stdio)"
+    hooks_extra: "event (required), matcher (optional)"
+
+  dependencies:
+    prerequisites: "bin:name (blocking), env:VAR (warning) — checked by preflight before install"
+    catalog_deps: "skill:name, agent:name, prompt:name, hook:name, plugin:name, mcp:name — auto-installed recursively"
+
+  collections:
+    purpose: "Named groups of items for batch installation. Can include all 6 types."
+    structure: "Flat list of item names (no nesting). Names must be unique across all types."
+
+  teams:
+    purpose: "Named compositions of collections for team-specific use cases."
+    structure: "Map of team names to collection lists: team-name: { collections: [list] }"
+    resolution: "When /aos-library use <team>, resolve to collections list, install each collection."
+
+  default_dirs:
+    skills: ".claude/skills/ (project) or ~/.claude/skills/ (global)"
+    agents: ".claude/agents/ (project) or ~/.claude/agents/ (global)"
+    prompts: ".claude/commands/ (project) or ~/.claude/commands/ (global)"
+    hooks: ".claude/hooks/ (project only)"
+    plugins: "n/a — installed via claude CLI"
+    mcp_servers: "n/a — configured in .mcp.json"
+
+# =============================================================================
+# KEY TECHNICAL PATTERNS
+# =============================================================================
+
+patterns:
+  temp_clone:
+    what: "Catalog mutations (add/remove) modify the aos repo, not just local state"
+    how: "mktemp -d → git clone --depth 1 → modify library.yaml → commit → push → rm -rf temp dir"
+    why: "The catalog lives in the aos repo itself. Changes must be pushed so other users get them on next git pull."
+    commit_format: "library: <action> <type> <name>"
+
+  github_url_parsing:
+    browser: "https://github.com/<org>/<repo>/blob/<branch>/<path>"
+    raw: "https://raw.githubusercontent.com/<org>/<repo>/<branch>/<path>"
+    method: "Shallow clone (git clone --depth 1), extract file by path. Fallback to SSH if HTTPS fails."
+
+  batch_clone:
+    what: "Collection installs group source-based items by org/repo/branch and clone each unique repo once"
+    how: "Parse source URLs → group by org/repo/branch → clone per unique repo → extract all items. Config-based items (plugins, MCP servers) are installed separately."
+    why: "Avoids N clones of the same repo."
+
+  dependency_resolution:
+    format: "Typed refs — bin:name, env:VAR, plugin:name, mcp:name, skill:name, agent:name, prompt:name, hook:name"
+    resolution_order: "1) bin: checks via command -v (blocking), 2) env: checks (warning), 3) all catalog deps (plugin:, mcp:, skill:, agent:, prompt:, hook:) resolved recursively and auto-installed"
+    behavior: "Prerequisites (bin:, env:) aggregated and checked via preflight before any fetching. Catalog deps resolved recursively during install. plugin: and mcp: are catalog deps (auto-installed), not just warnings."
+
+  plugin_installation:
+    what: "Plugins are installed via claude CLI commands, not file copy"
+    how: "claude plugin list --json (check status) → claude plugin marketplace add (if needed) → claude plugin install <source> → claude plugin enable <source>"
+    idempotent: "Check if already enabled before installing. Match by id starting with name@."
+
+  mcp_installation:
+    what: "MCP servers are configured by upserting into .mcp.json"
+    how: "Read .mcp.json (or start from {mcpServers: {}}) → merge entry under mcpServers.<name> → write back"
+    idempotent: "Skip if entry exists with identical config. Ask user before overwriting different config."
+
+  hook_installation:
+    two_steps: "1) Copy script to .claude/hooks/<name>.sh + chmod +x. 2) Register in .claude/settings.json under the hook's event key, using $CLAUDE_PROJECT_DIR/.claude/hooks/<name>.sh as the command path."
+    settings_merge: "Read existing settings.json → upsert hook entry under event → deduplicate by command path → write back. Preserves all other settings."
+
+  git_self_check:
+    what: "aos self-checks for updates on every skill invocation"
+    how: "SKILL.md preamble runs git fetch + HEAD compare + git pull --ff-only"
+    why: "Reliable updates without cron, hooks, or background processes. Fetch fails silently on no network."
+    version_tracking: "plugin.json version still used for dev discipline (pre-commit hook enforces bumps). CI workflow (version-check.yml) warns on PRs missing version bumps."
+
+  distribution:
+    what: "Git-clone acquisition via install.sh — single command installs globally, writes starter justfile to CWD"
+    install_command: "bash <(gh api repos/mikeyamadeo/agentic-os/contents/install.sh --jq '.content' | base64 -d)"
+    flow: "Prereq check (claude, git, just) → home dir guard → clone to ~/.claude/aos/ → symlink skills to ~/.claude/skills/ → write starter justfile → next step: just install"
+    starter_justfile: "3 recipes (default, install, update). Bridge artifact — /aos workspace overwrites with full templates/justfile."
+    guards: "Blocks install from ~ to prevent accidental workspace scaffolding in home directory"
+
+  e2e_testing:
+    what: "Shell scripts that invoke claude -p with --plugin-dir to test against local skill files pre-merge"
+    how: "tests/run-all.sh discovers test-*.sh files, runs each in isolation with backup/restore, reports pass/fail"
+    key_flag: "--plugin-dir ./ loads skills from the local repo for dev testing. Production uses ~/.claude/aos/ with symlinks in ~/.claude/skills/."
+    assertions: "State-based primary (file exists, JSON key values, plugin enabled). Output-based advisory (LLM phrasing varies)."
+    safety: "MCP tests are file-scoped (safe). Plugin tests mutate global state (trap ensures restore on crash)."
+
+# =============================================================================
+# WORKSPACE SETUP — WHAT IT PRODUCES
+# =============================================================================
+
+workspace_output:
+  directory_structure:
+    .claude/skills: "Created on demand by /aos-library use (only if skills are installed)"
+    .claude/agents: "Created on demand by /aos-library use (only if agents are installed)"
+    .claude/commands: "Created on demand by /aos-library use (only if prompts are installed)"
+    .claude/hooks: "Created on demand by /aos-library use (only if hooks are installed)"
+    .claude/CLAUDE.md: "Workspace conventions (written by setup, idempotent via sentinel check)"
+    archive/: "Retired components with manifest.yaml tracking"
+    repos/: "Cloned source repos"
+    artifacts/: "Agent output organized by namespace"
+    projects/: "Work and scratch space"
+    justfile: "Two-stage: install.sh writes starter (install, update, default), /aos workspace overwrites with full templates/justfile"
+    .env: "DEFAULT_AGENT_OUTPUT_PATH=./artifacts/"
+
+  conventions:
+    output_path: "Agent output goes to ${DEFAULT_AGENT_OUTPUT_PATH}<namespace>/ (default: ./artifacts/<namespace>/)."
+    config: "Single .env file at workspace root. Only key: DEFAULT_AGENT_OUTPUT_PATH."
+    philosophy: "Nothing required. Check before reading, mkdir -p before writing. Convention over configuration."
+
+# =============================================================================
+# GOTCHAS
+# =============================================================================
+
+gotchas:
+  - warning: "Hook installation requires TWO actions — copy file AND register in settings.json"
+    reason: "Copying the hook script alone does nothing. Claude Code only executes hooks registered in settings.json."
+    correct_approach: "Always do both: copy to .claude/hooks/<name>.sh with chmod +x, then read-merge-write settings.json"
+
+  - warning: "Catalog mutations (add/remove) modify the aos repo, not just local state"
+    reason: "library.yaml lives in the aos repo. Local-only edits are lost on next git pull."
+    correct_approach: "Use temp-clone pattern: clone aos repo → modify → push → cleanup"
+
+  - warning: "Version bump is mandatory when tracked files change"
+    reason: "CI workflow checks for this. Version tracking ensures changes are traceable."
+    correct_approach: "Always bump version in .claude-plugin/plugin.json when changing tracked files (skills/, templates/, tests/)"
+
+  - warning: "aos owns infrastructure, aos-library owns components — never cross the boundary"
+    reason: "Clean separation ensures consistent installation. Components in workspace would bypass dependency resolution."
+    correct_approach: "After /aos workspace, use /aos-library use for all component installation."
+
+  - warning: "Entry names, collection names, and team names share the same namespace"
+    reason: "/aos-library use resolves by checking entries first, then collections, then teams. Name collisions cause shadowing."
+    correct_approach: "Use distinct names. Resolution order: entry → collection → team."
+
+  - warning: "Git clone falls back to SSH if HTTPS fails"
+    reason: "Private repos won't clone without auth. The fallback chain is HTTPS → SSH."
+    correct_approach: "Ensure user has GitHub SSH keys or a personal access token configured"
+
+  - warning: "bin: prerequisites block installation; env: only warns"
+    reason: "A missing binary means the component cannot function. Missing env vars may only degrade features."
+    correct_approach: "bin: checks stop installation. env: checks warn and continue. plugin: and mcp: are catalog deps (auto-installed), not prerequisites."
+
+  - warning: "Plugin install ≠ plugin enable — both steps are needed"
+    reason: "claude plugin install adds but may not enable. Match by checking if id starts with the plugin name."
+    correct_approach: "After install, always run claude plugin enable. Verify enabled: true."
+
+  - warning: "MCP server config uses read-merge-write on .mcp.json"
+    reason: "Other tools may add MCP servers. Overwriting the file destroys their entries."
+    correct_approach: "Read existing .mcp.json (or start from {mcpServers: {}}), merge, write back."
+
+  - warning: "Setup does NOT create .claude/* directories — aos-library creates them on demand"
+    reason: "Avoids empty directories for unused types."
+    correct_approach: "Never add .claude/* mkdir-p calls to workspace setup. aos-library owns .claude/* directory creation."
+
+  - warning: "CLAUDE.md conventions write is idempotent — checks for '# Workspace Conventions' sentinel before appending"
+
+  - warning: "Plugin entries may exist at multiple scopes — use jq any() to check if ANY matching entry is enabled"
+
+  - warning: "Collections with mixed types need split install logic"
+    reason: "Source-based items (skills, hooks) are batch-cloned by repo. Config-based items (plugins, MCP servers) have no source repo."
+    correct_approach: "Split collection items into source-based and config-based groups. Batch-clone source items, then install config items individually."
+
+  - warning: "aos-issue proactive trigger has a high bar — only library component failures"
+    reason: "Triggering on agent mistakes or general frustration creates noise. The skill is for component bugs, not user errors."
+    correct_approach: "Check if the failing component exists in library.yaml or is an aos-internal skill. Only then offer to file. Never trigger on agent's own mistakes using a skill."
+
+# =============================================================================
+# E2E TEST INFRASTRUCTURE
+# =============================================================================
+
+testing:
+  location: "tests/ directory in the aos repo"
+  runner: "tests/run-all.sh — discovers test-*.sh files, runs each, reports pass/fail summary"
+  helpers: "tests/test-helpers.sh — run_claude(), backup/restore_state(), assert_json_key(), fail()"
+  command: "./tests/run-all.sh --verbose"
+  shortcut: "just test (from workspace root)"
+  pattern: "Shell scripts invoke claude -p with --plugin-dir to test against local skill files"
+
+  tests:
+    test-mcp-create: "Safe. .mcp.json missing → /aos-library use linear creates it with correct entry."
+    test-mcp-merge: "Safe. Highest value — existing .mcp.json entries preserved when /aos-library use linear adds entry."
+    test-skip-configured: "Safe. Already-configured MCP → /aos-library use makes no changes. Proves idempotency."
+    test-plugin-install: "Global mutation. Plugin disabled → /aos-library use re-enables it. Trap-based restore."
+    test-library-preflight: "Mixed. 2 sub-cases: bin: blocking, env: warning. Injects test entry into library.yaml."
+    test-resolve-expertise: "Unit-style. Tests resolve-expertise.sh script directly."
+    test-install-script: "Unit-style. 14 tests for install.sh — prereqs, clone, symlinks, migration, justfile creation, home dir guard."
+    test-team-resolution: "E2E. /aos-library use builder resolves team → collections → items."
+
+  key_details:
+    max_turns: "25 (library use needs fewer turns than old workspace setup)"
+    timeout: "300s per test, 360s per test in runner"
+    assertions: "State-based primary (deterministic). Output-based advisory (LLM phrasing varies)."
+    safety: "E2E tests register trap 'restore_state; cleanup' EXIT ERR INT TERM."
+    macos: "Uses gtimeout from coreutils (brew install coreutils) — falls back gracefully"
